@@ -14,7 +14,7 @@ class RewardDeviceResetService
     ): void {
         // A filtered admin page must not switch the actual provider mode.
         abort_unless(
-            $data['environment'] === config('vtpass.environment'),
+            $data['environment'] === config('rewards.environment'),
             403,
             'Reset must use the backend’s currently configured environment.'
         );
@@ -22,7 +22,7 @@ class RewardDeviceResetService
         if ($data['action'] === 'sandbox_restart') {
             abort_unless(
                 app()->environment('local', 'testing')
-                    && config('vtpass.environment') === 'sandbox',
+                    && config('rewards.environment') === 'sandbox',
                 403,
                 'Fresh test profiles are available only in local sandbox.'
             );

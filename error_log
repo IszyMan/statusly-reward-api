@@ -1,0 +1,2 @@
+[12-Dec-2026 22:55:31 UTC] PHP Fatal error:  Cannot use MaxMind\Db\Reader as Reader because the name is already in use in app/Http/Controllers/Api/AppActivityController.php on line 13
+[12-Dec-2026 22:56:48 UTC] PHP Fatal error:  Cannot use MaxMind\Db\Reader as Reader because the name is already in use in app/Http/Controllers/Api/AppActivityController.php on line 13

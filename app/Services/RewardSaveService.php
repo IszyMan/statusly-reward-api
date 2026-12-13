@@ -12,7 +12,7 @@ class RewardSaveService
     {
         return DB::transaction(function () use ($deviceId, $data) {
             $campaigns = DB::table('reward_campaigns')
-                ->where('environment', config('vtpass.environment'))
+                ->where('environment', config('rewards.environment'))
                 ->whereIn(
                     'id',
                     DB::table('reward_participants')
@@ -84,6 +84,7 @@ class RewardSaveService
                     'participants.reward_campaign_id',
                     'participants.enrolled_at',
                 ])
+                ->orderBy('participants.reward_campaign_id')
                 ->orderBy('progress.id')
                 ->lockForUpdate()
                 ->get();
@@ -187,7 +188,7 @@ class RewardSaveService
 
                     $frequencyDays = (int) $frequencyDays;
 
-                    if ($frequencyDays <= 0) {
+                    if ($frequencyDays < 0) {
                         throw new \RuntimeException(
                             'Invalid recurring task frequency.'
                         );
@@ -385,7 +386,7 @@ class RewardSaveService
                     if ($frequencyDays !== null) {
                         $frequencyDays = (int) $frequencyDays;
 
-                        if ($frequencyDays <= 0) {
+                        if ($frequencyDays < 0) {
                             throw new \RuntimeException(
                                 'Invalid recurring task frequency.'
                             );
@@ -404,6 +405,8 @@ class RewardSaveService
                         ]);
                     }
                 }
+                
+                break;
             }
 
             return [

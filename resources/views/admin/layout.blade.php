@@ -553,6 +553,33 @@
                 grid-template-columns: 1fr;
             }
         }
+        
+        .statusly-linked-row {
+            position: relative;
+        }
+        
+        .statusly-linked-row a::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+        }
+        
+        .statusly-linked-row:hover {
+            background: #f0f8f6;
+        }
+        
+        .statusly-linked-row:focus-within {
+            background: #f0f8f6;
+            outline: 2px solid #147d70;
+            outline-offset: -2px;
+        }
+        
+        .statusly-progress {
+            display: block;
+            width: min(100%, 360px);
+            height: 8px;
+            accent-color: #147d70;
+        }
     </style>
 </head>
 <body>
@@ -615,6 +642,23 @@
                 >
                     Rewards & Transactions
                 </a>
+                
+                <a
+                    href="{{ route('admin.reward-orders.index') }}"
+                    class="{{ request()->routeIs('admin.reward-orders.*') ? 'active' : '' }}"
+                >
+                    Reward Orders
+                </a>
+
+                <a
+                    href="{{ route('admin.registered-devices.index') }}"
+                    class="{{ request()->routeIs('admin.registered-devices.*') ? 'active' : '' }}"
+                    @if (request()->routeIs('admin.registered-devices.*'))
+                        aria-current="page"
+                    @endif
+                >
+                    App Activities
+                </a>
 
                 <a
                     href="{{ route('admin.devices.index') }}"
@@ -623,7 +667,7 @@
                         aria-current="page"
                     @endif
                 >
-                    Devices & Progress
+                    Rewards & Progress
                 </a>
             </nav>
 

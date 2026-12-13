@@ -1,6 +1,14 @@
 @php
     $isEditing = isset($campaign);
     $hasParticipants = $hasParticipants ?? false;
+    $providerLocked = $isEditing
+        && ($hasParticipants || $campaign->status !== 'draft');
+
+    $savedRewardProvider = $campaign->reward_provider ?? 'vtpass';
+
+    $selectedRewardProvider = $providerLocked
+        ? $savedRewardProvider
+        : old('reward_provider', $savedRewardProvider);
 
     $defaultTasks = [
         [
@@ -135,6 +143,32 @@
                 New users only
             </option>
         </select>
+        
+                <label for="reward-provider">Reward provider</label>
+        <select
+            id="reward-provider"
+            name="reward_provider"
+            @disabled($providerLocked)
+            required
+        >
+            <option value="vtpass" @selected($selectedRewardProvider === 'vtpass')>
+                VTPass
+            </option>
+            <option
+                value="mobile_data_mart"
+                @selected($selectedRewardProvider === 'mobile_data_mart')
+            >
+                Mobile Data Mart
+            </option>
+        </select>
+
+        <small class="help">
+            @if ($providerLocked)
+                The provider is locked because participants have already joined.
+            @else
+                Changing the provider clears the selected network bundles.
+            @endif
+        </small>
 
         <div class="row">
             <div>
@@ -379,15 +413,17 @@
                 data-field="frequency_days"
             >
                 <option value="once">Once per participant</option>
+                <option value="0">Continuously (no waiting period)</option>
                 <option value="1">Every day</option>
                 <option value="3">Every 3 days</option>
                 <option value="7">Every week</option>
             </select>
 
             <small class="help">
-                A new reward cycle becomes available after the selected
-                waiting period, starting from the previous cycle's completion.
-
+                Continuous tasks can start a new cycle immediately when
+                the campaign has enough budget for the next reward. Other
+                repeat schedules wait from the previous cycle's completion.
+            
                 Each cycle requires fresh qualifying activity.
                 Saves and referrals from previous cycles or during
                 the waiting period do not carry over.
@@ -564,6 +600,8 @@
     const estimate = document.getElementById('budget-estimate');
     const addButton = document.getElementById('add-task');
     const saveButton = document.getElementById('save-campaign');
+    const providerSelect = document.getElementById('reward-provider');
+    let catalogueVersion = 0;
 
     const catalogues = {};
     const requests = {};
@@ -589,7 +627,7 @@
         const budget = Number(budgetInput.value) || 0;
 
         estimate.textContent =
-            `${currency.format(perParticipant)} reserved per participant. ` +
+            `${currency.format(perParticipant)} reserved per participant for the first cycle of each task. ` +
             `${currency.format(required)} needed for ` +
             `${limit.toLocaleString()} participants. ` +
             (budget >= required
@@ -603,40 +641,42 @@
         }
     }
 
-    async function fetchCatalogue(network, refresh = false) {
-        if (requests[network]) {
-            return requests[network];
+        async function fetchCatalogue(network, refresh = false) {
+        const provider = providerSelect.value;
+        const key = `${provider}:${network}`;
+
+        if (requests[key]) {
+            return requests[key];
         }
 
-        if (!refresh && catalogues[network]) {
-            return catalogues[network];
+        if (!refresh && catalogues[key]) {
+            return catalogues[key];
         }
 
-        requests[network] = (async () => {
-            const response = await fetch(catalogueUrls[network], {
-                headers: {
-                    'Accept': 'application/json',
-                },
+        const url = new URL(catalogueUrls[network], window.location.href);
+        url.searchParams.set('provider', provider);
+
+        requests[key] = (async () => {
+            const response = await fetch(url, {
+                headers: { Accept: 'application/json' },
                 credentials: 'same-origin',
             });
 
             const payload = await response.json();
 
             if (!response.ok || !Array.isArray(payload.plans)) {
-                throw new Error(
-                    payload.message || 'Could not load plans.'
-                );
+                throw new Error(payload.message || 'Could not load plans.');
             }
 
-            catalogues[network] = payload.plans;
+            catalogues[key] = payload.plans;
 
             return payload.plans;
         })();
 
         try {
-            return await requests[network];
+            return await requests[key];
         } finally {
-            delete requests[network];
+            delete requests[key];
         }
     }
 
@@ -646,6 +686,8 @@
         selectedCode = '',
         refresh = false
     ) {
+        const version = catalogueVersion;
+        
         const select = card.querySelector(
             `[data-network="${network}"]`
         );
@@ -666,6 +708,10 @@
         try {
             const plans = await fetchCatalogue(network, refresh);
 
+            if (version !== catalogueVersion) {
+                return;
+            }
+            
             select.replaceChildren(
                 new Option('Not offered on this network', '')
             );
@@ -690,6 +736,9 @@
 
             select.dataset.selection = select.value;
         } catch (error) {
+            if (version !== catalogueVersion) {
+                return;
+            }
             select.replaceChildren(
                 new Option('Catalogue unavailable — retry', '')
             );
@@ -697,8 +746,10 @@
             message.textContent =
                 'Could not load plans. Click Refresh plans.';
         } finally {
-            select.disabled = tasksLocked;
-            reload.disabled = tasksLocked;
+            if (version === catalogueVersion) {
+                select.disabled = tasksLocked;
+                reload.disabled = tasksLocked;
+            }
         }
     }
 
@@ -831,6 +882,18 @@
 
         updateEstimate();
     }
+    
+    providerSelect.addEventListener('change', () => {
+        catalogueVersion += 1;
+
+        for (const card of tasksContainer.querySelectorAll('[data-task]')) {
+            for (const select of card.querySelectorAll('[data-network]')) {
+                const network = select.dataset.network;
+                card.querySelector(`[data-validity="${network}"]`).value = '';
+                loadOptions(card, network);
+            }
+        }
+    });
 
     if (addButton) {
         addButton.addEventListener('click', () => {

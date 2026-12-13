@@ -67,7 +67,7 @@ class RewardReferralService
             if ($existing) {
                 if (
                     (int) $existing->inviter_device_id === (int) $inviter->id
-                    && $existing->environment === config('vtpass.environment')
+                    && $existing->environment === config('rewards.environment')
                 ) {
                     return [
                         'claimed' => true,
@@ -103,7 +103,7 @@ class RewardReferralService
             $now = now();
 
             DB::table('reward_referrals')->insert([
-                'environment' => config('vtpass.environment'),
+                'environment' => config('rewards.environment'),
                 'inviter_device_id' => $inviter->id,
                 'invited_device_id' => $deviceId,
                 'attributed_at' => $now,
@@ -124,7 +124,7 @@ class RewardReferralService
     | Qualify Invited Device
     |--------------------------------------------------------------------------
     |
-    | A referral can qualify only once for a particular task.
+    | A qualified invitee can advance only one task across all campaigns.
     |
     | The first N accepted saves determine qualification.
     |
@@ -136,7 +136,7 @@ class RewardReferralService
     {
         $referral = DB::table('reward_referrals')
             ->where('invited_device_id', $invitedDeviceId)
-            ->where('environment', config('vtpass.environment'))
+            ->where('environment', config('rewards.environment'))
             ->first();
 
         if (! $referral) {
@@ -165,7 +165,7 @@ class RewardReferralService
             )
             ->where(
                 'c.environment',
-                config('vtpass.environment')
+                config('rewards.environment')
             )
             ->orderBy('c.id')
             ->orderBy('p.id')
@@ -175,7 +175,7 @@ class RewardReferralService
 
         foreach ($progressIds as $progressId) {
 
-            $queued += DB::transaction(function () use (
+            $queued = DB::transaction(function () use (
                 $progressId,
                 $referral,
                 $invitedDeviceId
@@ -221,6 +221,19 @@ class RewardReferralService
                 )) {
                     return 0;
                 }
+                
+                // The device locks serialize qualification and credit for this invitee.
+                if (
+                    $this->referralAlreadyCredited((int) $referral->id)
+                    || DB::table('reward_referral_qualifications')
+                        ->where('reward_referral_id', $referral->id)
+                        ->whereNull('credited_at')
+                        ->whereNull('discarded_at')
+                        ->lockForUpdate()
+                        ->first(['id'])
+                ) {
+                    return 0;
+                }
 
                 $progress = $this->loadProgress($progressId);
 
@@ -237,19 +250,7 @@ class RewardReferralService
                     return 0;
                 }
 
-                /*
-                 * An invitee cannot be credited twice
-                 * for the same task, even across cycles.
-                 */
-
-                if (
-                    DB::table('reward_referral_credits')
-                        ->where('reward_task_progress_id', $progressId)
-                        ->where('reward_referral_id', $referral->id)
-                        ->exists()
-                ) {
-                    return 0;
-                }
+                
 
                 /*
                  * A qualification record is permanent.
@@ -262,7 +263,8 @@ class RewardReferralService
                     DB::table('reward_referral_qualifications')
                         ->where('reward_task_progress_id', $progressId)
                         ->where('reward_referral_id', $referral->id)
-                        ->exists()
+                        ->lockForUpdate()
+                        ->first(['id'])
                 ) {
                     return 0;
                 }
@@ -366,6 +368,10 @@ class RewardReferralService
                 return 1;
 
             }, 3);
+            
+            if ($queued > 0) {
+                break;
+            }
         }
 
         return [
@@ -498,7 +504,7 @@ class RewardReferralService
 
                     if (
                         ! $referral
-                        || $referral->environment !== config('vtpass.environment')
+                        || $referral->environment !== config('rewards.environment')
                     ) {
                         return 0;
                     }
@@ -533,6 +539,12 @@ class RewardReferralService
                     ) {
                         return 0;
                     }
+                    
+                    if ($this->referralAlreadyCredited((int) $referral->id)) {
+                        $this->discardQueue($queue->id);
+                    
+                        return 0;
+                    }
 
                     $progress = $this->loadProgress(
                         (int) $queue->reward_task_progress_id
@@ -555,26 +567,6 @@ class RewardReferralService
                         return 0;
                     }
 
-                    /*
-                     * Prevent duplicate referral credit.
-                     */
-
-                    if (
-                        DB::table('reward_referral_credits')
-                            ->where(
-                                'reward_task_progress_id',
-                                $progress->id
-                            )
-                            ->where(
-                                'reward_referral_id',
-                                $referral->id
-                            )
-                            ->exists()
-                    ) {
-                        $this->discardQueue($queue->id);
-
-                        return 0;
-                    }
 
                     /*
                      * Never transfer queued referrals
@@ -763,6 +755,17 @@ class RewardReferralService
                             'discarded_at' => null,
                             'updated_at' => $now,
                         ]);
+                        
+                    // Earlier versions could queue the same referral for several campaigns.
+                    DB::table('reward_referral_qualifications')
+                        ->where('reward_referral_id', $referral->id)
+                        ->where('id', '<>', $queue->id)
+                        ->whereNull('credited_at')
+                        ->whereNull('discarded_at')
+                        ->update([
+                            'discarded_at' => $now,
+                            'updated_at' => $now,
+                        ]);    
 
                     /*
                      * Reward completed.
@@ -795,7 +798,7 @@ class RewardReferralService
 
                             $frequencyDays = (int) $frequencyDays;
 
-                            if ($frequencyDays < 1) {
+                            if ($frequencyDays < 0) {
                                 throw new \RuntimeException(
                                     'Invalid recurring referral frequency.'
                                 );
@@ -977,7 +980,7 @@ class RewardReferralService
 
             $frequencyDays = (int) $frequencyDays;
 
-            if ($frequencyDays < 1) {
+            if ($frequencyDays < 0) {
                 throw new \RuntimeException(
                     'Invalid recurring referral frequency.'
                 );
@@ -1221,6 +1224,16 @@ class RewardReferralService
                 'updated_at' => $now,
             ]);
     }
+    
+    
+    
+    private function referralAlreadyCredited(int $referralId): bool
+    {
+        return DB::table('reward_referral_credits')
+            ->where('reward_referral_id', $referralId)
+            ->lockForUpdate()
+            ->first(['reward_referral_id']) !== null;
+    }
 
     /*
     |--------------------------------------------------------------------------
@@ -1250,7 +1263,7 @@ class RewardReferralService
     {
         if (
             ! $campaign
-            || $campaign->environment !== config('vtpass.environment')
+            || $campaign->environment !== config('rewards.environment')
             || ! in_array(
                 $campaign->status,
                 ['active', 'paused'],

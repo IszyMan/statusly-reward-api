@@ -11,9 +11,13 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 use App\Services\RewardCampaignService;
+use App\Services\MobileDataMartService;
+use RuntimeException;
 
 class CampaignController extends Controller
 {
+    private const PROVIDERS = ['vtpass', 'mobile_data_mart'];
+    
     private const NETWORKS = [
         'mtn' => 'mtn-data',
         'airtel' => 'airtel-data',
@@ -31,7 +35,7 @@ class CampaignController extends Controller
 
     public function create()
     {
-        $providerEnvironment = app(VtpassService::class)->environment();
+        $providerEnvironment = config('rewards.environment');
 
         return view('admin.campaigns.create', [
             'providerEnvironment' => $providerEnvironment,
@@ -62,6 +66,7 @@ class CampaignController extends Controller
         foreach ($tasks as $task) {
             $bundles = DB::table('reward_task_bundles')
                 ->where('reward_campaign_task_id', $task->id)
+                ->where('enabled', true)
                 ->get()
                 ->keyBy('network');
 
@@ -122,33 +127,50 @@ class CampaignController extends Controller
             'campaign' => $record,
             'formTasks' => $formTasks,
             'hasParticipants' => $hasParticipants,
-            'providerEnvironment' => app(VtpassService::class)->environment(),
+            'providerEnvironment' => config('rewards.environment'),
         ]);
     }
 
-    public function bundles(string $network, VtpassService $vtpass)
-    {
+    public function bundles(
+        Request $request,
+        string $network,
+        VtpassService $vtpass
+    ) {
+        abort_unless(isset(self::NETWORKS[$network]), 404);
+    
+        $data = $request->validate([
+            'provider' => [
+                'sometimes',
+                'required',
+                'in:'.implode(',', self::PROVIDERS),
+            ],
+        ]);
+    
         try {
-            $this->ensureProviderConfigured();
-
             return response()->json([
-                'plans' => $this->catalogue($network, $vtpass),
+                'plans' => $this->catalogue(
+                    $network,
+                    $vtpass,
+                    $data['provider'] ?? 'vtpass'
+                ),
             ])->header('Cache-Control', 'no-store');
         } catch (Throwable $exception) {
             return response()->json([
-                'message' => 'Could not load the '
-                    .config('vtpass.environment')
-                    .' catalogue. Check your connection and provider '
-                    .'configuration, then try again.',
+                'message' => 'Could not load the provider catalogue. '
+                    .'Check the connection and provider configuration, then try again.',
             ], 503);
         }
     }
 
     public function store(Request $request, VtpassService $vtpass)
     {
-        $this->ensureProviderConfigured();
+    
 
         $data = $request->validate([
+            'reward_provider' => [
+                'required',
+                'in:'.implode(',', self::PROVIDERS),
+            ],
             'name' => ['required', 'string', 'max:150'],
             'description' => ['nullable', 'string', 'max:5000'],
             'terms' => ['nullable', 'string', 'max:10000'],
@@ -192,7 +214,7 @@ class CampaignController extends Controller
 
             'tasks.*.frequency_days' => [
                 'nullable',
-                'in:once,1,3,7',
+                'in:once,0,1,3,7',
             ],
 
             'tasks.*.title' => ['required', 'string', 'max:150'],
@@ -275,6 +297,7 @@ class CampaignController extends Controller
 
         $budgetKobo = $this->money($data['budget_naira']);
         $reservationPerParticipant = 0;
+        $provider = $data['reward_provider'];
         $catalogues = [];
         $preparedTasks = [];
 
@@ -316,7 +339,8 @@ class CampaignController extends Controller
                     try {
                         $catalogues[$network] = $this->catalogue(
                             $network,
-                            $vtpass
+                            $vtpass,
+                            $provider
                         );
                     } catch (Throwable $exception) {
                         $this->invalid(
@@ -352,7 +376,8 @@ class CampaignController extends Controller
                     );
                 }
 
-                $bundleDetails = $this->bundleDetails($plan['name']);
+                $bundleDetails = $plan['details']
+                    ?? $this->bundleDetails($plan['name']);
 
                 $selectedBundles[] = [
                     'network' => $network,
@@ -426,8 +451,9 @@ class CampaignController extends Controller
                 'name' => $data['name'],
                 'description' => $data['description'] ?? null,
                 'terms' => $data['terms'] ?? null,
-                'environment' => config('vtpass.environment'),
+                'environment' => config('rewards.environment'),
                 'status' => 'draft',
+                'reward_provider' => $data['reward_provider'],
                 'audience' => $data['audience'],
                 'budget_kobo' => $budgetKobo,
                 'allocated_budget_kobo' => 0,
@@ -467,13 +493,13 @@ class CampaignController extends Controller
 
         return redirect()
             ->route('admin.campaigns.index')
-            ->with('success','Campaign saved as a '.config('vtpass.environment').' draft.');
+            ->with('success','Campaign saved as a '.config('rewards.environment').' draft.');
     }
 
 
     public function update(Request $request, int $campaign, VtpassService $vtpass)
     {
-        $this->ensureProviderConfigured();
+        
 
         $record = DB::table('reward_campaigns')
             ->where('id', $campaign)
@@ -484,8 +510,20 @@ class CampaignController extends Controller
         $hasParticipants = DB::table('reward_participants')
             ->where('reward_campaign_id', $campaign)
             ->exists();
+            
+        $providerLocked = $hasParticipants || $record->status !== 'draft';
+
+        $providerRules = [
+            'required',
+            'in:'.implode(',', self::PROVIDERS),
+        ];
+        
+        if ($providerLocked) {
+            array_unshift($providerRules, 'sometimes');
+        }    
 
         $rules = [
+            'reward_provider' => $providerRules,
             'name' => ['required', 'string', 'max:150'],
             'description' => ['nullable', 'string', 'max:5000'],
             'terms' => ['nullable', 'string', 'max:10000'],
@@ -527,7 +565,7 @@ class CampaignController extends Controller
                 'tasks.*.referral_saves' => [
                     'nullable', 'integer', 'min:1', 'max:1000',
                 ],
-                'tasks.*.frequency_days' => ['nullable', 'in:once,1,3,7'],
+                'tasks.*.frequency_days' => ['nullable', 'in:once,0,1,3,7'],
                 'tasks.*.reward_ceiling_naira' => [
                     'required', 'regex:/^\d{1,9}(?:\.\d{1,2})?$/',
                 ],
@@ -562,6 +600,11 @@ class CampaignController extends Controller
         }
 
         $data = $request->validate($rules);
+        $provider = $data['reward_provider'] ?? $record->reward_provider;
+
+        if ($providerLocked && $provider !== $record->reward_provider) {
+            $this->invalid('reward_provider', 'The reward provider is locked.');
+        }
 
         $startsAt = $this->date($data['starts_at'] ?? null);
         $enrollmentClosesAt = $this->date(
@@ -660,7 +703,8 @@ class CampaignController extends Controller
                         try {
                             $catalogues[$network] = $this->catalogue(
                                 $network,
-                                $vtpass
+                                $vtpass,
+                                $provider
                             );
                         } catch (Throwable $exception) {
                             $this->invalid(
@@ -693,7 +737,8 @@ class CampaignController extends Controller
                         );
                     }
 
-                    $bundleDetails = $this->bundleDetails($plan['name']);
+                    $bundleDetails = $plan['details']
+                        ?? $this->bundleDetails($plan['name']);
 
                     $selectedBundles[] = [
                         'network' => $network,
@@ -758,7 +803,8 @@ class CampaignController extends Controller
             $enrollmentClosesAt,
             $tasksCloseAt,
             $preparedTasks,
-            $hasParticipants
+            $hasParticipants,
+            $provider
         ) {
             $lockedCampaign = DB::table('reward_campaigns')
                 ->where('id', $campaign)
@@ -776,6 +822,16 @@ class CampaignController extends Controller
                 throw ValidationException::withMessages([
                     'tasks' => 'A participant joined while this campaign was being edited. Reload the page before editing again.',
                 ]);
+            }
+            
+            if (
+                ($participantsNowExist || $lockedCampaign->status !== 'draft')
+                && $provider !== $lockedCampaign->reward_provider
+            ) {
+                $this->invalid(
+                    'reward_provider',
+                    'The reward provider is locked. Reload the campaign.'
+                );
             }
 
             if ($budgetKobo < (int) $lockedCampaign->allocated_budget_kobo) {
@@ -797,6 +853,7 @@ class CampaignController extends Controller
                     'enrollment_closes_at' => $enrollmentClosesAt,
                     'tasks_close_at' => $tasksCloseAt,
                     'updated_at' => now(),
+                    'reward_provider' => $provider,
                 ]);
 
             // Existing participants: update titles only.
@@ -953,46 +1010,126 @@ class CampaignController extends Controller
 
     private function catalogue(
         string $network,
-        VtpassService $vtpass
+        VtpassService $vtpass,
+        string $provider
     ): array {
+        if ($provider === 'mobile_data_mart') {
+            return $this->mobileDataMartCatalogue($network);
+        }
+    
         $plans = [];
-
+    
         foreach ($vtpass->variations($network) as $variation) {
             if (! is_array($variation)) {
                 continue;
             }
-
+    
             $name = trim((string) ($variation['name'] ?? ''));
-            $code = trim((string) (
-                $variation['variation_code'] ?? ''
-            ));
-            $amount = (string) (
-                $variation['variation_amount'] ?? ''
-            );
-
-            if ($name === '' || $code === ''
+            $code = trim((string) ($variation['variation_code'] ?? ''));
+            $amount = (string) ($variation['variation_amount'] ?? '');
+    
+            if (
+                $name === ''
+                || $code === ''
                 || Str::length($name) > 255
                 || Str::length($code) > 120
-                || ! preg_match(
-                    '/^\d{1,9}(?:\.\d{1,2})?$/',
-                    $amount
-                )) {
+                || ! preg_match('/^\d{1,9}(?:\.\d{1,2})?$/', $amount)
+            ) {
                 continue;
             }
-
+    
             $priceKobo = $this->money($amount);
-
+    
             if ($priceKobo < 1) {
                 continue;
             }
-
+    
             $plans[] = [
                 'name' => $name,
                 'code' => $code,
                 'price_kobo' => $priceKobo,
             ];
         }
-
+    
+        return $plans;
+    }
+    
+    private function mobileDataMartCatalogue(string $network): array
+    {
+        $service = app(MobileDataMartService::class);
+        $plans = [];
+        $seenCursors = [];
+        $cursor = null;
+    
+        do {
+            $page = $service->listings($network, $cursor);
+    
+            foreach ($page['listings'] as $listing) {
+                if (
+                    ! is_array($listing)
+                    || ($listing['network'] ?? null) !== $network
+                ) {
+                    continue;
+                }
+    
+                $code = $listing['id'] ?? null;
+                $name = $listing['planName'] ?? null;
+                $priceKobo = $listing['priceKobo'] ?? null;
+    
+                if (
+                    ! is_string($code)
+                    || trim($code) === ''
+                    || Str::length($code) > 120
+                    || ! is_string($name)
+                    || trim($name) === ''
+                    || Str::length($name) > 255
+                    || ! is_int($priceKobo)
+                    || $priceKobo < 1
+                ) {
+                    continue;
+                }
+    
+                $details = $this->bundleDetails($name);
+    
+                if (is_string($listing['planSize'] ?? null)) {
+                    $size = $this->bundleDetails($listing['planSize']);
+    
+                    $details['data_amount_mb'] = $size['data_amount_mb']
+                        ?? $details['data_amount_mb'];
+                }
+    
+                $days = $listing['validityDays'] ?? null;
+    
+                if (is_int($days) && $days > 0) {
+                    $details['validity_label'] =
+                        $days.($days === 1 ? ' Day' : ' Days');
+                }
+    
+                $plans[] = [
+                    'name' => trim($name),
+                    'code' => $code,
+                    'price_kobo' => $priceKobo,
+                    'details' => $details,
+                ];
+            }
+    
+            $cursor = $page['nextCursor'];
+    
+            if ($cursor !== null) {
+                if (
+                    ! is_string($cursor)
+                    || $cursor === ''
+                    || isset($seenCursors[$cursor])
+                ) {
+                    throw new RuntimeException(
+                        'The Mobile Data Mart catalogue cursor is invalid.'
+                    );
+                }
+    
+                $seenCursors[$cursor] = true;
+            }
+        } while ($cursor !== null);
+    
         return $plans;
     }
 
@@ -1068,10 +1205,7 @@ class CampaignController extends Controller
         )->utc();
     }
 
-    private function ensureProviderConfigured(): void
-    {
-        app(VtpassService::class)->assertConfigured();
-    }
+   
 
     private function invalid(string $field, string $message): never
     {
@@ -1084,8 +1218,39 @@ class CampaignController extends Controller
         int $campaign,
         RewardCampaignService $campaigns
     ) {
-        $campaigns->activate($campaign);
+        DB::transaction(function () use ($campaign, $campaigns) {
+            $record = DB::table('reward_campaigns')
+                ->where('id', $campaign)
+                ->lockForUpdate()
+                ->first();
+    
+            abort_if(! $record, 404);
+    
+            $runtime = app(\App\Services\RewardRuntimeService::class);
 
+            if (
+                $record->reward_provider === 'mobile_data_mart'
+                && ! $runtime->mobileDataMartPurchasesAvailable()
+            ) {
+                $this->invalid(
+                    'reward_provider',
+                    'Mobile Data Mart requires live rewards and configured API keys.'
+                );
+            }
+            
+            if (
+                $record->reward_provider === 'vtpass'
+                && config('vtpass.environment') !== $record->environment
+            ) {
+                $this->invalid(
+                    'reward_provider',
+                    'VTPass is not configured for this campaign environment.'
+                );
+            }
+    
+            $campaigns->activate($campaign);
+        });
+    
         return redirect()
             ->route('admin.campaigns.index')
             ->with('success', 'Sandbox campaign activated.');

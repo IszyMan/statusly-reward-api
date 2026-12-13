@@ -15,7 +15,7 @@ class RewardCampaignController extends Controller
         RewardCampaignService $service
     ) {
         $campaigns = DB::table('reward_campaigns')
-            ->where('environment', config('vtpass.environment'))
+            ->where('environment', config('rewards.environment'))
             ->where('status', 'active')
             ->where('show_in_app', true)
             ->orderByDesc('id')
@@ -36,15 +36,25 @@ class RewardCampaignController extends Controller
                 'tasks' => $service->taskSnapshots($campaign->id),
             ];
         }
+        
+        $announcements = $this->campaignAnnouncements(
+            (int) $request->attributes->get('reward_device')->id
+        );
 
         return response()->json([
-            'environment' => config('vtpass.environment'),
+            'environment' => config('rewards.environment'),
             'campaigns' => $items,
             'current_page' => $campaigns->currentPage(),
             'last_page' => $campaigns->lastPage(),
-            'saved_announcements' => $this->savedAnnouncements(
-                (int) $request->attributes->get('reward_device')->id
-            ),
+            'campaign_announcements' => $announcements,
+            'saved_announcements' => array_values(array_filter(
+                $announcements,
+                fn (array $announcement): bool => in_array(
+                    'saved',
+                    $announcement['screens'],
+                    true
+                )
+            )),
         ]);
     }
 
@@ -81,7 +91,7 @@ class RewardCampaignController extends Controller
             ->where('participants.reward_device_id', $device->id)
             ->where(
                 'campaigns.environment',
-                config('vtpass.environment')
+                config('rewards.environment')
             )
             ->select([
                 'participants.id',
@@ -252,7 +262,7 @@ class RewardCampaignController extends Controller
                 $frequencyDays = $task['frequency_days'] ?? null;
 
                 $isRecurring = $frequencyDays !== null
-                    && (int) $frequencyDays > 0;
+                    && (int) $frequencyDays >= 0;
 
                 $target = (int) ($task['target_count'] ?? 0);
 
@@ -529,7 +539,7 @@ class RewardCampaignController extends Controller
         ]);
     }
 
-    private function savedAnnouncements(int $deviceId): array
+    private function campaignAnnouncements(int $deviceId): array
     {
         $now = now();
 
@@ -543,7 +553,7 @@ class RewardCampaignController extends Controller
             ->where('popups.enabled', true)
             ->where(
                 'campaigns.environment',
-                config('vtpass.environment')
+                config('rewards.environment')
             )
             ->where('campaigns.status', 'active')
             ->where('campaigns.show_in_app', true)
@@ -572,6 +582,7 @@ class RewardCampaignController extends Controller
             ->orderByDesc('popups.id')
             ->get([
                 'popups.announcement_key',
+                'popups.screens',
                 'popups.heading',
                 'popups.title',
                 'popups.message',
@@ -581,12 +592,16 @@ class RewardCampaignController extends Controller
                 'popups.accent_color',
                 'popups.text_color',
                 'popups.button_text_color',
+                'popups.button_label',
                 'popups.revision',
                 'campaigns.code as campaign_code',
                 'campaigns.name as campaign_name',
             ])
             ->map(fn ($popup) => [
                 'announcement_key' => $popup->announcement_key,
+                'screens' => $popup->screens === null
+                    ? ['saved']
+                    : (json_decode($popup->screens, true) ?? []),
                 'campaign_code' => $popup->campaign_code,
                 'campaign_name' => $popup->campaign_name,
                 'heading' => $popup->heading,
@@ -598,6 +613,7 @@ class RewardCampaignController extends Controller
                 'accent_color' => $popup->accent_color,
                 'text_color' => $popup->text_color,
                 'button_text_color' => $popup->button_text_color,
+                'button_label' => $popup->button_label,
                 'revision' => (int) $popup->revision,
             ])
             ->values()

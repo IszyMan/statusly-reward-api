@@ -111,10 +111,10 @@
 
                                     </div>
 
-                                    {{-- Activate sandbox campaign --}}
+                                    {{-- Activate a draft in the current Rewards environment --}}
                                     @if (
-                                        $campaign->status === 'draft' &&
-                                        $campaign->environment === 'sandbox'
+                                        $campaign->status === 'draft'
+                                        && $campaign->environment === config('rewards.environment')
                                     )
                                         <form
                                             method="POST"
@@ -122,10 +122,10 @@
                                             style="margin:0;"
                                         >
                                             @csrf
-
+                                    
                                             <button
                                                 type="submit"
-                                                onclick="return confirm('Activate this sandbox campaign for testing?')"
+                                                onclick="return confirm('Activate this campaign?')"
                                             >
                                                 Activate
                                             </button>

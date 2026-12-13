@@ -27,6 +27,11 @@
             'name' => 'Simple card',
             'description' => 'Clean design without a gift',
         ],
+        
+        'gift_float' => [
+            'name' => 'Floating gift',
+            'description' => 'Gift above the card, centered text, and an overlapping button',
+        ],
     ];
 
     $selectedTemplate = $value('template', 'gift_card');
@@ -294,6 +299,7 @@
     .pp-popup-button {
         display: block;
         margin-top: 16px;
+        overflow-wrap: anywhere;
         padding: 12px 16px;
         border: 1px solid #fff;
         border-radius: 999px;
@@ -528,6 +534,30 @@
         font-size: 12px;
         line-height: 1.5;
     }
+    .pp-scene[data-template="gift_float"] .pp-popup-card {
+        padding-top: 48px;
+        text-align: center;
+    }
+    
+    .pp-scene[data-template="gift_float"] .pp-gift-anchor {
+        width: 70px;
+        height: 70px;
+    }
+    
+    .pp-scene[data-template="gift_float"] .pp-package {
+        --gift-box: #21aa84;
+        --gift-lid: #38cfa3;
+        --gift-ribbon: #ffc83d;
+    }
+    
+    .pp-scene[data-template="gift_float"] .pp-popup-button {
+        margin: 16px 10px -38px;
+        overflow-wrap: anywhere;
+    }
+    
+    .pp-scene[data-template="gift_float"] .pp-dismiss {
+        margin: 36px auto 0;
+    }
 </style>
 
 @if (session('success'))
@@ -659,6 +689,27 @@
                 task requirements and available rewards.
             </p>
         </div>
+        <div class="pp-field">
+            <label for="popup-button-label">Button label</label>
+        
+            <input
+                id="popup-button-label"
+                name="button_label"
+                type="text"
+                maxlength="32"
+                value="{{ $value('button_label', 'View rewards') }}"
+                placeholder="Get Yours Now"
+                data-popup-text="button_label"
+            >
+        
+            <p class="pp-help">
+                Leave blank to use “View rewards”.
+            </p>
+        
+            @error('button_label')
+                <p class="error">{{ $message }}</p>
+            @enderror
+        </div>
     </section>
 
     <section class="card">
@@ -757,8 +808,8 @@
                                             </span>
                                         </span>
 
-                                        <span class="pp-popup-button">
-                                            View rewards
+                                        <span class="pp-popup-button" data-preview-text="button_label">
+                                            {{ $value('button_label', 'View rewards') }}
                                         </span>
                                     </span>
 
@@ -847,6 +898,8 @@
 
             <span>Enable this popup</span>
         </label>
+        
+        @include('admin.popups._screens')
 
         <div class="pp-field" style="margin-top:20px;">
             <label for="popup-priority">Priority</label>
@@ -922,7 +975,7 @@
     ></div>
 
     <p class="pp-modal-note">
-        Preview only. The View rewards button does not navigate here.
+        The preview button is for display only.
     </p>
 </dialog>
 
@@ -940,6 +993,7 @@
         heading: 'Rewards available!',
         title: 'Complete tasks and earn rewards',
         message: 'View the campaign requirements and available rewards.',
+        button_label: 'View rewards',
     };
 
     const colorProperties = {

@@ -20,7 +20,7 @@ class DeviceAdminController extends Controller
 
         $search = trim($data['search'] ?? '');
         $environment = $data['environment']
-            ?? config('vtpass.environment');
+            ?? config('rewards.environment');
 
         $query = DB::table('reward_devices as devices')
             ->whereNull('devices.archived_at')
@@ -102,10 +102,13 @@ class DeviceAdminController extends Controller
     {
         $data = $request->validate([
             'environment' => ['nullable', 'in:sandbox,live'],
+            'tab' => ['nullable', 'in:rewards,referrals'],
         ]);
+        
+        $tab = $data['tab'] ?? 'rewards';
 
         $environment = $data['environment']
-            ?? config('vtpass.environment');
+            ?? config('rewards.environment');
 
         $profile = DB::table('reward_devices')
             ->where('id', $device)
@@ -180,6 +183,20 @@ class DeviceAdminController extends Controller
             ->withQueryString();
 
         $friendIds = $friends->getCollection()->pluck('id')->all();
+        $invitedTasks = $this->progressQuery()
+            ->where('campaigns.environment', $environment)
+            ->whereIn('participants.reward_device_id', $friendIds)
+            ->orderBy('campaigns.name')
+            ->orderBy('progress.id')
+            ->get();
+        
+        $this->decodeTasks($invitedTasks);
+        
+        $invitedTasksByDevice = $invitedTasks->groupBy('device_id');
+        
+        foreach ($friends as $friend) {
+            $friend->campaignTasks = $invitedTasksByDevice->get($friend->id, collect());
+        }
         $referralIds = $friends->getCollection()
             ->pluck('referral_id')
             ->all();
@@ -319,6 +336,7 @@ class DeviceAdminController extends Controller
         return view('admin.devices.show', compact(
             'profile',
             'environment',
+            'tab',
             'progress',
             'friends',
             'files',

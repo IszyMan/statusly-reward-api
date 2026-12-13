@@ -144,9 +144,9 @@ Artisan::command('inspire', function () {
     }
 )->purpose('Create a rewards administrator account');
 Schedule::command('rewards:check-pending')
-    ->everyMinute()
+    ->everyFiveMinutes()
     ->withoutOverlapping(30);
 
 Schedule::command('rewards:process-referrals')
-    ->everyMinute()
-    ->withoutOverlapping(2);    
+    ->everyFiveMinutes()
+    ->withoutOverlapping(30);   

@@ -1,56 +1,44 @@
 @extends('admin.layout')
 
-@section('title', 'Devices & Progress')
+@section('title', 'Rewards & Progress')
 
 @section('content')
-    <h1>Devices & Progress</h1>
-
-    <p class="muted intro">
-        Campaign participants and their task progress.
-        Invited friends appear under their inviter until they join
-        a campaign themselves.
-    </p>
+    <div class="page-heading">
+        <div>
+            <h1>Rewards &amp; Progress</h1>
+            <p class="help">{{ number_format($devices->total()) }} campaign participants</p>
+        </div>
+    </div>
 
     <section class="card">
-        <form
-            method="GET"
-            action="{{ route('admin.devices.index') }}"
-            class="device-filter"
-        >
+        <form method="GET" action="{{ route('admin.devices.index') }}" class="device-filter">
             <div>
                 <label for="environment">Environment</label>
-
                 <select id="environment" name="environment">
-                    <option value="sandbox" @selected($environment === 'sandbox')>
-                        Sandbox
-                    </option>
-
-                    <option value="live" @selected($environment === 'live')>
-                        Live
-                    </option>
+                    <option value="live" @selected($environment === 'live')>Live</option>
+                    <option value="sandbox" @selected($environment === 'sandbox')>Sandbox</option>
                 </select>
             </div>
 
             <div>
-                <label for="search">Find a participant</label>
-
+                <label for="search">Participant</label>
                 <input
                     id="search"
                     name="search"
-                    value="{{ $search }}"
+                    type="search"
                     maxlength="120"
+                    value="{{ $search }}"
                     placeholder="Device number, public ID or referral code"
                 >
             </div>
 
             <div class="filter-actions">
-                <button type="submit">Search</button>
-
-                <a href="{{ route('admin.devices.index', [
-                    'environment' => $environment,
-                ]) }}">
-                    Clear
-                </a>
+                <button type="submit">Filter</button>
+                @if ($search !== '')
+                    <a href="{{ route('admin.devices.index', [
+                        'environment' => $environment,
+                    ]) }}">Clear</a>
+                @endif
             </div>
         </form>
     </section>
@@ -60,16 +48,14 @@
             <table>
                 <thead>
                     <tr>
-                        <th>Device</th>
-                        <th>Campaign tasks</th>
-                        <th>Last seen, UTC</th>
-                        <th>Access</th>
+                        <th scope="col">Participant</th>
+                        <th scope="col">Campaign progress</th>
+                        <th scope="col">Access</th>
                     </tr>
                 </thead>
-
                 <tbody>
                     @forelse ($devices as $device)
-                        <tr>
+                        <tr class="statusly-linked-row">
                             <td>
                                 <a href="{{ route('admin.devices.show', [
                                     'device' => $device->id,
@@ -77,50 +63,30 @@
                                 ]) }}">
                                     <strong>Device #{{ $device->id }}</strong>
                                 </a>
-
-                                <small class="help">
-                                    {{ $device->referral_code }}
-                                </small>
-
-                                <code class="record-id">
-                                    {{ $device->public_id }}
-                                </code>
-
-                                <a
-                                    class="help"
-                                    href="{{ route('admin.devices.show', [
-                                        'device' => $device->id,
-                                        'environment' => $environment,
-                                    ]) }}#invited-friends"
-                                >
-                                    View invited friends
-                                </a>
                             </td>
-
                             <td class="device-progress-cell">
-                                @foreach ($device->campaigns as $campaignTasks)
+                                @forelse ($device->campaigns as $tasks)
+                                    @php
+                                        $campaign = $tasks->first();
+                                        $percent = (int) floor($tasks->avg('percentage'));
+                                    @endphp
+
                                     <div class="device-campaign">
                                         <div class="device-campaign-heading">
-                                            <strong>
-                                                {{ $campaignTasks->first()->campaign_name }}
-                                            </strong>
-
-                                            <small class="muted">
-                                                {{ ucfirst($campaignTasks->first()->campaign_status) }}
-                                            </small>
+                                            <strong>{{ $campaign->campaign_name }}</strong>
+                                            <small>{{ $percent }}%</small>
                                         </div>
-
-                                        @foreach ($campaignTasks as $item)
-                                            @include('admin.devices.task-progress', [
-                                                'item' => $item,
-                                            ])
-                                        @endforeach
+                                        <progress
+                                            class="statusly-progress"
+                                            max="100"
+                                            value="{{ $percent }}"
+                                            aria-label="{{ $campaign->campaign_name }} progress"
+                                        ></progress>
                                     </div>
-                                @endforeach
+                                @empty
+                                    <span class="muted">No task progress yet</span>
+                                @endforelse
                             </td>
-
-                            <td>{{ $device->last_seen_at ?: '—' }}</td>
-
                             <td>
                                 <span class="badge {{ $device->blocked_at ? 'badge-review' : 'badge-delivered' }}">
                                     {{ $device->blocked_at ? 'Blocked' : 'Enabled' }}
@@ -129,7 +95,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="4" class="empty muted">
+                            <td colspan="3" class="empty muted">
                                 No campaign participants match these filters.
                             </td>
                         </tr>
@@ -138,8 +104,6 @@
             </table>
         </div>
 
-        @include('admin.partials.pagination', [
-            'paginator' => $devices,
-        ])
+        @include('admin.partials.pagination', ['paginator' => $devices])
     </section>
 @endsection

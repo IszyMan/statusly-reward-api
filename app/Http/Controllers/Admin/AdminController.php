@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use App\Services\AppActivityDashboard;
 
 class AdminController extends Controller
 {
@@ -45,23 +46,26 @@ class AdminController extends Controller
         return redirect()->route('admin.dashboard');
     }
 
-    public function dashboard()
+    public function dashboard(Request $request)
     {
+        $activityDays = $request->query('activity_days') === '30' ? 30 : 7;
+    
+        $appActivity = app(AppActivityDashboard::class)->build($activityDays);
+    
+        $campaigns = DB::table('reward_campaigns')
+            ->orderByDesc('id')
+            ->paginate(10)
+            ->appends(['activity_days' => $activityDays]);
+    
         return view('admin.dashboard', [
             'deviceCount' => DB::table('reward_devices')->count(),
-
             'campaignCount' => DB::table('reward_campaigns')->count(),
-
-            'participantCount' => DB::table('reward_participants')
-                ->count(),
-
+            'participantCount' => DB::table('reward_participants')->count(),
             'deliveredCount' => DB::table('reward_entitlements')
                 ->where('status', 'delivered')
                 ->count(),
-
-            'campaigns' => DB::table('reward_campaigns')
-                ->orderByDesc('id')
-                ->paginate(10),
+            'campaigns' => $campaigns,
+            'appActivity' => $appActivity,
         ]);
     }
 

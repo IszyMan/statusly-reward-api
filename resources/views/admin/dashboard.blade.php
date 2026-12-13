@@ -37,6 +37,8 @@
             </strong>
         </div>
     </div>
+    
+    @include('admin.partials.app-activity-dashboard')
 
     <section class="card">
         <h2>Campaigns</h2>

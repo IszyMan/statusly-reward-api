@@ -8,7 +8,7 @@
             <h1>Popups</h1>
 
             <p class="help">
-                Manage Saved-screen campaign announcements.
+                Manage campaign popups for Status Home, Saved, and Settings.
             </p>
         </div>
 

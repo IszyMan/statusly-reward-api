@@ -11,12 +11,7 @@ class RewardCampaignService
     public function activate(int $campaignId): void
     {
         // Activation is restricted to our current local testing phase.
-        abort_unless(
-            app()->environment('local', 'testing')
-                && config('vtpass.environment') === 'sandbox',
-            403,
-            'Campaign activation currently supports local sandbox testing.'
-        );
+        app(RewardRuntimeService::class)->assertAvailable();
 
         DB::transaction(function () use ($campaignId) {
             $campaign = DB::table('reward_campaigns')
@@ -26,8 +21,10 @@ class RewardCampaignService
 
             abort_unless($campaign, 404, 'Campaign not found.');
 
-            if ($campaign->environment !== 'sandbox') {
-                $this->invalid('Only sandbox campaigns can be activated here.');
+            if ($campaign->environment !== config('rewards.environment')) {
+                $this->invalid(
+                    'This campaign belongs to a different rewards environment.'
+                );
             }
 
             if ($campaign->status === 'active') {
@@ -92,7 +89,7 @@ class RewardCampaignService
             // Lock the campaign before checking capacity or budget.
             $campaign = DB::table('reward_campaigns')
                 ->where('code', $campaignCode)
-                ->where('environment', config('vtpass.environment'))
+                ->where('environment', config('rewards.environment'))
                 ->lockForUpdate()
                 ->first();
 
@@ -275,6 +272,10 @@ class RewardCampaignService
         if ($tasks->isEmpty()) {
             $this->invalid('The campaign has no tasks.');
         }
+        
+        $provider = DB::table('reward_campaigns')
+            ->where('id', $campaignId)
+            ->value('reward_provider');
 
         $result = [];
 
@@ -329,6 +330,7 @@ class RewardCampaignService
                 }
 
                 $offers[] = [
+                    'provider' => $provider,
                     'network' => $bundle->network,
                     'service_id' => $bundle->service_id,
                     'variation_code' => $bundle->variation_code,

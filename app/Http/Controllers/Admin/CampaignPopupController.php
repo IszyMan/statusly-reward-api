@@ -98,6 +98,7 @@ class CampaignPopupController extends Controller
                 'accent_color',
                 'text_color',
                 'button_text_color',
+                'button_label',
             ];
 
             $changed = false;
@@ -164,6 +165,7 @@ class CampaignPopupController extends Controller
                     'gift_corner_right',
                     'gift_seal',
                     'simple_card',
+                    'gift_float',
                 ]),
             ],
             'background_start' => $colorRule,
@@ -171,10 +173,20 @@ class CampaignPopupController extends Controller
             'accent_color' => $colorRule,
             'text_color' => $colorRule,
             'button_text_color' => $colorRule,
+            'button_label' => ['nullable', 'string', 'max:32'],
             'enabled' => ['required', 'boolean'],
+            'screens' => ['required', 'array', 'min:1', 'max:3'],
+            'screens.*' => [
+                'required',
+                'string',
+                'distinct',
+                Rule::in(['status_home', 'saved', 'settings']),
+            ],
             'priority' => ['required', 'integer', 'between:0,100'],
             'publish_again' => ['nullable', 'boolean'],
         ]);
+        
+        $buttonLabel = trim((string) ($data['button_label'] ?? ''));
 
         return [
             'reward_campaign_id' => (int) $data['reward_campaign_id'],
@@ -188,7 +200,9 @@ class CampaignPopupController extends Controller
             'accent_color' => strtoupper($data['accent_color']),
             'text_color' => strtoupper($data['text_color']),
             'button_text_color' => strtoupper($data['button_text_color']),
+            'button_label' => $buttonLabel === '' ? 'View rewards' : $buttonLabel,
             'enabled' => $request->boolean('enabled'),
+            'screens' => json_encode(array_values($data['screens']), JSON_THROW_ON_ERROR),
             'priority' => (int) $data['priority'],
         ];
     }

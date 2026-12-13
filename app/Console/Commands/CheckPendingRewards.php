@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
+use App\Services\RewardRuntimeService;
 
 class CheckPendingRewards extends Command
 {
@@ -19,12 +20,9 @@ class CheckPendingRewards extends Command
     public function handle(RewardRedemptionService $service): int
     {
         // Matches our current redemption service restrictions.
-        if (
-            ! app()->environment('local', 'testing')
-            || config('vtpass.environment') !== 'sandbox'
-        ) {
+        if (! app(RewardRuntimeService::class)->available()) {
             $this->warn(
-                'Automatic reward checks currently support local sandbox only.'
+                'Rewards are disabled or this environment is not enabled.'
             );
 
             return self::FAILURE;
@@ -32,7 +30,7 @@ class CheckPendingRewards extends Command
 
         // Also protects against simultaneous manual command runs.
         $lock = Cache::lock(
-            'rewards:pending-check:'.config('vtpass.environment'),
+            'rewards:pending-check:'.config('rewards.environment'),
             1800
         );
 
@@ -82,7 +80,7 @@ class CheckPendingRewards extends Command
                 )
                 ->where(
                     'redemptions.environment',
-                    config('vtpass.environment')
+                    config('rewards.environment')
                 )
                 ->whereIn(
                     'redemptions.status',
